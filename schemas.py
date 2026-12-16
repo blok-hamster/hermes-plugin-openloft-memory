@@ -13,9 +13,10 @@ Long-term memory is provided by OpenLoft Memory. Relevant memories are
 automatically recalled before each turn; you also have memory tools:
 loft_recall (read what it knows), loft_remember (save a fact), loft_forget
 (stop retrieving a fact via temporal invalidation, or pass hard_delete=true for
-permanent physical erasure), loft_erase_conversation (permanently wipe a
-conversation scope with confirm=true), loft_stats, loft_search. Facts decay on
-a curve — fading is a feature, not a bug.
+permanent physical erasure), loft_erase_conversation (permanently wipe the
+current conversation with confirm=true; refused unless conversation_scope is
+session), loft_stats, loft_search. Facts decay on a curve — fading is a
+feature, not a bug.
 """.strip()
 
 
@@ -109,8 +110,10 @@ def tool_schemas(agent_suffix: str = "") -> list[dict[str, Any]]:
         {
             "name": "loft_erase_conversation",
             "description": "Permanently erase every memory, verbatim source turn, "
-                           "timestamp, and cognitive event for the current conversation "
-                           "scope. Requires confirm=true explicitly.",
+                           "timestamp, and cognitive event of the current conversation. "
+                           "Only works with conversation_scope=session; in the other "
+                           "scopes conversations share one pool and the call is refused. "
+                           "Requires confirm=true explicitly.",
             "parameters": {
                 "type": "object",
                 "properties": {

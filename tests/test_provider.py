@@ -194,9 +194,60 @@ class TestToolDispatch:
         finally:
             httpd.shutdown()
 
+    @pytest.mark.parametrize("mode", ["agent", "shared"])
+    def test_loft_erase_conversation_refused_when_conversations_share_a_pool(self, mode):
+        prov, httpd = provider()
+        prov._conv_mode = mode
+        prov._session_id = "sess-1"
+        try:
+            SubstrateStub.seen = {}
+            out = json.loads(prov.handle_tool_call(
+                "loft_erase_conversation", {"confirm": True}))
+            assert out["erased"] is False
+            assert mode in out["error"]
+            assert SubstrateStub.seen == {}      # nothing reached the service
+        finally:
+            httpd.shutdown()
+
+    def test_loft_erase_conversation_refused_without_a_bound_session(self):
+        prov, httpd = provider()
+        prov._conv_mode = "session"
+        try:
+            SubstrateStub.seen = {}
+            out = json.loads(prov.handle_tool_call(
+                "loft_erase_conversation", {"confirm": True}))
+            assert out["erased"] is False
+            assert SubstrateStub.seen == {}
+        finally:
+            httpd.shutdown()
+
+    def test_session_scope_tools_use_the_session_hermes_bound(self, monkeypatch, tmp_path):
+        with_key(monkeypatch, "nmafc_probe.secret")
+        url, httpd = serve_stub()
+        (tmp_path / "openloft-memory").mkdir()
+        (tmp_path / "openloft-memory" / "config.json").write_text(
+            json.dumps({"base_url": url, "conversation_scope": "session"}))
+        prov = OpenLoftMemoryProvider()
+        try:
+            prov.initialize("sess-1", hermes_home=str(tmp_path), agent_identity="probe")
+            prov.handle_tool_call("loft_recall", {"query": "q"})
+            assert SubstrateStub.seen["body"]["conversation_id"] == "sess-1"
+            # The model cannot point a tool at another session.
+            prov.handle_tool_call("loft_erase_conversation",
+                                  {"confirm": True, "_session_id": "someone-else"})
+            assert SubstrateStub.seen["path"].endswith("/erase/conversation")
+            assert SubstrateStub.seen["body"]["conversation_id"] == "sess-1"
+            prov.on_session_switch("sess-2", parent_session_id="sess-1")
+            prov.handle_tool_call("loft_erase_conversation", {"confirm": True})
+            assert SubstrateStub.seen["body"]["conversation_id"] == "sess-2"
+        finally:
+            httpd.shutdown()
+
     def test_loft_erase_conversation_guards_confirm(self, monkeypatch):
         monkeypatch.setenv("OPENLOFT_MEMORY_API_KEY", "nmafc_probe.secret")
         prov, httpd = provider()
+        prov._conv_mode = "session"
+        prov._session_id = "sess-1"
         try:
             SubstrateStub.seen = {}
             denied = json.loads(prov.handle_tool_call("loft_erase_conversation", {}))

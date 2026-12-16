@@ -17,7 +17,7 @@ with no dependency consent step anywhere.
 | `loft_recall(query)` | On-demand read-only retrieval |
 | `loft_remember(text)` | Explicit curation ("remember that I prefer dark mode") |
 | `loft_forget(entity_or_id, hard_delete=false)` | **Temporal invalidation** by default (history retained); set `hard_delete=true` for **physical erasure** across Hot RAM, Cold ROM (including verbatim turns), and EventLog |
-| `loft_erase_conversation(confirm=true)` | **Physical wipe** of every memory, verbatim source turn, timestamp, and event for the current conversation scope |
+| `loft_erase_conversation(confirm=true)` | **Physical wipe** of every memory, verbatim source turn, timestamp, and event of the current conversation. Only with `conversation_scope: session`; in `agent` and `shared` scope all conversations share one pool, so the call is refused |
 | `loft_stats()` | Turn number plus hot/cold/event counts for this agent's store |
 | `loft_search(query)` | Scored vector search over stored records |
 

@@ -102,6 +102,7 @@ class OpenLoftMemoryProvider(MemoryProvider):
         self._hermes_home: str = ""
         self._platform: str = "cli"
         self._agent_id = "hermes"
+        self._session_id = ""
         self._conv_mode = "agent"
         self._cfg: dict[str, Any] = {}
         self._identity = ""
@@ -131,6 +132,7 @@ class OpenLoftMemoryProvider(MemoryProvider):
 
     def initialize(self, session_id: str, **kwargs: Any) -> None:
         """Bind-only: no network, no writes. All storage is remote."""
+        self._session_id = str(session_id or "")
         self._hermes_home = str(kwargs.get("hermes_home") or "")
         self._platform = str(kwargs.get("platform") or "cli")
         self._identity = str(kwargs.get("agent_identity") or "")
@@ -390,6 +392,7 @@ class OpenLoftMemoryProvider(MemoryProvider):
         /reset, context compression), update the conversation scope so
         subsequent writes land in the correct session's record.
         """
+        self._session_id = str(new_session_id or "")
         if reset:
             # New conversation — clear per-session digest caches so
             # backfill/checkpoint dedup doesn't carry over stale state.
@@ -555,7 +558,9 @@ class OpenLoftMemoryProvider(MemoryProvider):
         if not self._ready():
             raise NotProvisioned("memory backend is not configured or keyless")
         assert self._client is not None
-        conversation_id = self._conversation_scope(str(args.get("_session_id") or ""))
+        # The session Hermes bound this provider to. Never taken from the tool
+        # arguments: those are written by the model.
+        conversation_id = self._conversation_scope(self._session_id)
         if tool_name == "loft_recall":
             started = time.monotonic()
             res = self._client.recall(
@@ -593,6 +598,17 @@ class OpenLoftMemoryProvider(MemoryProvider):
                          _elapsed_ms(started))
             return res
         if tool_name == "loft_erase_conversation":
+            if conversation_id is None or not self._session_id:
+                # agent/shared scope: every conversation shares one pool, so a
+                # request without conversation_id addresses all of it.
+                return {
+                    "erased": False,
+                    "error": "Nothing was erased: memories are not stored per conversation here "
+                             f"(conversation_scope: {self._conv_mode}), so this would erase "
+                             "everything in the shared memory pool, including other "
+                             "conversations. Use loft_forget with hard_delete=true for "
+                             "individual facts.",
+                }
             if args.get("confirm") is not True:
                 return {
                     "erased": False,

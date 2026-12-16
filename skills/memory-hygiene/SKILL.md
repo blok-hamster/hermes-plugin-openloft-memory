@@ -30,10 +30,13 @@ server-side; recall is injected before your turns. Use the tools to curate.
 
 ## When to use `loft_erase_conversation`
 
-- Use only when the user explicitly asks to wipe all memory for the current
-  conversation scope.
+- Use only when the user explicitly asks to wipe all memory of the current
+  conversation.
 - Requires `confirm=true` and permanently destroys every memory, verbatim
-  source turn, and event in the current conversation scope.
+  source turn, and event of the current conversation.
+- Only works with `conversation_scope: session`. In `agent` and `shared` scope
+  all conversations share one pool and the call is refused: say so, and offer
+  `loft_forget` with `hard_delete=true` for individual facts.
 
 ## Fading is a feature
 
