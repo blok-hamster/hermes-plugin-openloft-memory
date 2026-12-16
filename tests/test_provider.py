@@ -302,7 +302,7 @@ class TestPhase3Hardening:
             body = SubstrateStub.seen["body"]
             assert body["messages"] == self._MSGS
             assert body["agent_id"] == "probe"
-            assert body.get("conversation_id") in (None, "")   # agent scope: default pool
+            assert "conversation_id" not in body   # agent scope: default pool, field omitted
             assert any("checkpoint archived" in r.getMessage() for r in caplog.records)
         finally:
             httpd.shutdown()
@@ -336,6 +336,56 @@ class TestPhase3Hardening:
         httpd.shutdown()
         prov._client = None
         assert prov.on_pre_compress(self._MSGS) == ""
+
+    def test_advertises_checkpoint_api_v2(self):
+        assert OpenLoftMemoryProvider.pre_compress_checkpoint_api_version == 2
+
+    def test_required_checkpoint_raises_when_not_ready(self):
+        prov, httpd = provider()
+        httpd.shutdown()
+        prov._client = None
+        with pytest.raises(RuntimeError):
+            prov.on_pre_compress(self._MSGS, require_checkpoint=True)
+
+    def test_required_checkpoint_raises_when_digest_fails(self):
+        prov, httpd = provider()
+        try:
+            with pytest.raises(RuntimeError):
+                prov.on_pre_compress([{"role": "user", "content": object()}],
+                                     require_checkpoint=True)
+        finally:
+            httpd.shutdown()
+
+    @pytest.mark.parametrize("agent_id", ["ratelimit", "extraction_down", "timeout_504", "boom"])
+    def test_required_checkpoint_raises_when_the_service_fails(self, agent_id):
+        prov, httpd = provider()
+        prov._agent_id = agent_id
+        try:
+            with pytest.raises(RuntimeError):
+                prov.on_pre_compress(self._MSGS, require_checkpoint=True)
+            # A failed checkpoint is not remembered as stored: the retry raises too.
+            with pytest.raises(RuntimeError):
+                prov.on_pre_compress(self._MSGS, require_checkpoint=True)
+        finally:
+            httpd.shutdown()
+
+    @pytest.mark.parametrize("agent_id", ["ratelimit", "boom"])
+    def test_optional_checkpoint_stays_best_effort(self, agent_id):
+        prov, httpd = provider(cfg={"pre_compress_archive": True})
+        prov._agent_id = agent_id
+        try:
+            assert prov.on_pre_compress(self._MSGS) == ""
+        finally:
+            httpd.shutdown()
+
+    def test_write_mirror_omits_conversation_id_in_agent_scope(self):
+        prov, httpd = provider(cfg={"memory_write_mirror": True})
+        try:
+            SubstrateStub.seen = {}
+            assert prov.on_memory_write("create", "MEMORY.md", "# hi")["mirrored"] is True
+            assert "conversation_id" not in SubstrateStub.seen["body"]
+        finally:
+            httpd.shutdown()
 
     def test_write_mirror_skipped_when_opted_out(self):
         prov, httpd = provider()

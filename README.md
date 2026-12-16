@@ -78,7 +78,7 @@ variables, so profile isolation holds under multiplexed gateways.
 | `ingest_enabled` | `true` | Persist turns. Non-primary agent contexts (cron, subagents) are skipped unless `ingest_nonprimary` is set |
 | `toolset_enabled` | `true` | Expose the `loft_*` tools |
 | `warm_next_turn` | `true` | Cheap background recall after each turn to keep the backend's store instance warm |
-| `pre_compress_archive` | `false` | **Phase 3**: archive transcript evidence before context compression via `on_pre_compress`, idempotent by content digest; forced when Hermes sets `require_checkpoint` (`compression.checkpoint_required: true`) |
+| `pre_compress_archive` | `false` | **Phase 3**: archive transcript evidence before context compression via `on_pre_compress`, idempotent by content digest; forced when Hermes sets `require_checkpoint` (`compression.checkpoint_required: true`), and then fail-closed: if the archive cannot be stored, Hermes keeps the uncompressed transcript |
 | `memory_write_mirror` | `false` | **Phase 3**: mirror explicit MEMORY.md / USER.md writes into OpenLoft via `on_memory_write`; destructive writes are skipped when no `previous_content` is seen |
 
 ### Agent ID & Conversation ID
@@ -154,7 +154,10 @@ Things you would want to know before installing:
   - `on_pre_compress(messages, *, require_checkpoint=False)` — digests the
     transcript (SHA-256), persists it via `remember` only when
     `pre_compress_archive` or `require_checkpoint` is set, and skips identical
-    digests (client-side idempotency). Compression never blocks on it.
+    digests (client-side idempotency). The provider advertises Hermes'
+    checkpoint API v2: with `require_checkpoint` a checkpoint that could not be
+    stored raises, so Hermes does not compress. Without it, errors are only
+    logged.
   - `on_memory_write(action, target, content, metadata=None)` — mirrors
     MEMORY.md / USER.md edits into OpenLoft when `memory_write_mirror` is set;
     destructive writes (edit/delete/replace) are skipped unless

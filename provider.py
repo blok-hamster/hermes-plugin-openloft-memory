@@ -94,8 +94,17 @@ def _rate_limit_sleep(rate_ms: int) -> None:
         time.sleep(rate_ms / 1000.0)
 
 
+class CheckpointFailed(RuntimeError):
+    """A required pre-compress checkpoint was not stored; Hermes must not compress."""
+
+
 class OpenLoftMemoryProvider(MemoryProvider):
     """Fail-open reads, fail-visible writes, profile-isolated by construction."""
+
+    # Hermes checkpoint contract (NousResearch/hermes-agent#94639): with
+    # ``require_checkpoint`` a normal return of on_pre_compress means "stored",
+    # anything else has to raise.
+    pre_compress_checkpoint_api_version = 2
 
     def __init__(self) -> None:
         self._client: ServiceClient | None = None
@@ -276,13 +285,18 @@ class OpenLoftMemoryProvider(MemoryProvider):
         ``remember``; identical digests are skipped (client-side idempotency).
         Archiving is opt-in through ``pre_compress_archive`` unless Hermes sets
         ``require_checkpoint`` (``compression.checkpoint_required: true``),
-        which forces the write. Fail-visible: errors are logged, compression
-        never blocks on this hook.
+        which forces the write.
+
+        With ``require_checkpoint`` this is fail-closed: a checkpoint that was
+        not stored raises ``CheckpointFailed``, so Hermes keeps the uncompressed
+        transcript. Without it, errors are logged and compression proceeds.
 
         Returns a short text contribution for the compression summary prompt,
         or empty string when nothing to contribute.
         """
         if not self._ready():
+            if require_checkpoint:
+                raise CheckpointFailed("memory backend is not configured or keyless")
             return ""
         archive = bool(self._cfg.get("pre_compress_archive")) or require_checkpoint
         if not archive:
@@ -293,8 +307,12 @@ class OpenLoftMemoryProvider(MemoryProvider):
             digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
         except (TypeError, ValueError) as exc:  # noqa: BLE001
             logger.warning("openloft-memory: checkpoint digest failed (%s)", exc)
+            if require_checkpoint:
+                raise CheckpointFailed(f"transcript could not be digested: {exc}") from exc
             return ""
-        conv = (conversation_id or self._conversation_scope("")) or ""
+        # None (agent/shared scope) omits the field; "" is not a valid scope.
+        scope = conversation_id or self._conversation_scope("")
+        conv = scope or ""
         if self._checkpoint_digests.get(conv) == digest:
             return f"[openloft-memory: duplicate checkpoint {digest[:12]}]"
         started = time.monotonic()
@@ -303,7 +321,7 @@ class OpenLoftMemoryProvider(MemoryProvider):
             self._client.remember(
                 list(messages),
                 agent_id=self._agent_id,
-                conversation_id=conv,
+                conversation_id=scope,
             )
             self._checkpoint_digests[conv] = digest
             logger.info("openloft-memory: checkpoint archived %s (%s ms)",
@@ -311,8 +329,13 @@ class OpenLoftMemoryProvider(MemoryProvider):
             return f"[openloft-memory: checkpoint {digest}]"
         except RateLimited as exc:
             logger.warning("openloft-memory: checkpoint rate-limited (%s)", exc)
+            if require_checkpoint:
+                raise CheckpointFailed(f"rate limited: {exc}") from exc
             return ""
-        except Exception as exc:  # noqa: BLE001 - archive never blocks compression
+        except Exception as exc:  # noqa: BLE001 - best effort unless a checkpoint is required
+            if require_checkpoint:
+                logger.error("openloft-memory: required checkpoint failed (%s)", exc)
+                raise CheckpointFailed(str(exc) or type(exc).__name__) from exc
             logger.error("openloft-memory: checkpoint failed (%s); compression "
                          "proceeds without this archive", exc)
             return ""
@@ -344,7 +367,8 @@ class OpenLoftMemoryProvider(MemoryProvider):
         canonical = json.dumps([action, target, content], sort_keys=True,
                                separators=(",", ":"))
         digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-        conv = (self._conversation_scope("")) or ""
+        scope = self._conversation_scope("")
+        conv = scope or ""
         if self._write_digests.get(conv) == digest:
             return {"mirrored": False, "skipped": "duplicate",
                     "digest": digest[:12]}
@@ -362,7 +386,7 @@ class OpenLoftMemoryProvider(MemoryProvider):
             self._client.remember(
                 payload,
                 agent_id=self._agent_id,
-                conversation_id=conv,
+                conversation_id=scope,
             )
             self._write_digests[conv] = digest
             logger.info("openloft-memory: mirrored %s %s (%s ms)",
